@@ -1,0 +1,345 @@
+{
+  "cv_5fold": [
+    {
+      "Model": "Logistic Regression",
+      "AUC": "0.754 \u00b1 0.005",
+      "PR-AUC": "0.313 \u00b1 0.008",
+      "Precision": "0.205 \u00b1 0.002",
+      "Recall": "0.686 \u00b1 0.012",
+      "F1": "0.315 \u00b1 0.003",
+      "Brier": "0.1942 \u00b1 0.0017",
+      "Train_s": "18.43",
+      "Infer_ms_per_order": "0.0002"
+    },
+    {
+      "Model": "Decision Tree",
+      "AUC": "0.749 \u00b1 0.006",
+      "PR-AUC": "0.299 \u00b1 0.008",
+      "Precision": "0.208 \u00b1 0.003",
+      "Recall": "0.666 \u00b1 0.010",
+      "F1": "0.317 \u00b1 0.005",
+      "Brier": "0.1925 \u00b1 0.0018",
+      "Train_s": "0.19",
+      "Infer_ms_per_order": "0.0001"
+    },
+    {
+      "Model": "Random Forest",
+      "AUC": "0.754 \u00b1 0.005",
+      "PR-AUC": "0.314 \u00b1 0.009",
+      "Precision": "0.208 \u00b1 0.004",
+      "Recall": "0.674 \u00b1 0.013",
+      "F1": "0.318 \u00b1 0.004",
+      "Brier": "0.1905 \u00b1 0.0013",
+      "Train_s": "1.43",
+      "Infer_ms_per_order": "0.0032"
+    },
+    {
+      "Model": "XGBoost",
+      "AUC": "0.751 \u00b1 0.005",
+      "PR-AUC": "0.311 \u00b1 0.009",
+      "Precision": "0.210 \u00b1 0.003",
+      "Recall": "0.658 \u00b1 0.013",
+      "F1": "0.318 \u00b1 0.004",
+      "Brier": "0.1880 \u00b1 0.0016",
+      "Train_s": "0.47",
+      "Infer_ms_per_order": "0.0008"
+    },
+    {
+      "Model": "LightGBM",
+      "AUC": "0.751 \u00b1 0.005",
+      "PR-AUC": "0.312 \u00b1 0.008",
+      "Precision": "0.209 \u00b1 0.002",
+      "Recall": "0.657 \u00b1 0.015",
+      "F1": "0.318 \u00b1 0.003",
+      "Brier": "0.1881 \u00b1 0.0017",
+      "Train_s": "0.76",
+      "Infer_ms_per_order": "0.0031"
+    }
+  ],
+  "calibration": [
+    {
+      "Model": "Random Forest",
+      "Calibration": "Uncalibrated (balanced)",
+      "AUC": 0.7537,
+      "Brier": 0.1914,
+      "Mean_Pred_Prob": 0.4185,
+      "Actual_Pos_Rate": 0.0998
+    },
+    {
+      "Model": "Random Forest",
+      "Calibration": "Platt (Sigmoid)",
+      "AUC": 0.7537,
+      "Brier": 0.0792,
+      "Mean_Pred_Prob": 0.1009,
+      "Actual_Pos_Rate": 0.0998
+    },
+    {
+      "Model": "Random Forest",
+      "Calibration": "Isotonic",
+      "AUC": 0.7541,
+      "Brier": 0.0789,
+      "Mean_Pred_Prob": 0.1007,
+      "Actual_Pos_Rate": 0.0998
+    },
+    {
+      "Model": "LightGBM",
+      "Calibration": "Uncalibrated (balanced)",
+      "AUC": 0.7493,
+      "Brier": 0.188,
+      "Mean_Pred_Prob": 0.4086,
+      "Actual_Pos_Rate": 0.0998
+    },
+    {
+      "Model": "LightGBM",
+      "Calibration": "Platt (Sigmoid)",
+      "AUC": 0.7493,
+      "Brier": 0.0792,
+      "Mean_Pred_Prob": 0.1006,
+      "Actual_Pos_Rate": 0.0998
+    },
+    {
+      "Model": "LightGBM",
+      "Calibration": "Isotonic",
+      "AUC": 0.7489,
+      "Brier": 0.0793,
+      "Mean_Pred_Prob": 0.1005,
+      "Actual_Pos_Rate": 0.0998
+    }
+  ],
+  "imbalance": [
+    {
+      "Strategy": "Unweighted (th=0.50)",
+      "AUC": 0.753,
+      "PR-AUC": 0.32,
+      "Precision": 0.619,
+      "Recall": 0.06,
+      "F1": 0.109,
+      "Accuracy": 0.903
+    },
+    {
+      "Strategy": "Class-Weight Balanced (th=0.50)",
+      "AUC": 0.754,
+      "PR-AUC": 0.32,
+      "Precision": 0.204,
+      "Recall": 0.671,
+      "F1": 0.313,
+      "Accuracy": 0.707
+    },
+    {
+      "Strategy": "SMOTE (th=0.50)",
+      "AUC": 0.74,
+      "PR-AUC": 0.3,
+      "Precision": 0.286,
+      "Recall": 0.415,
+      "F1": 0.339,
+      "Accuracy": 0.838
+    },
+    {
+      "Strategy": "Threshold-Tuned Unweighted (th=0.18)",
+      "AUC": 0.753,
+      "PR-AUC": 0.32,
+      "Precision": 0.316,
+      "Recall": 0.448,
+      "F1": 0.37,
+      "Accuracy": 0.848
+    }
+  ],
+  "cost_analysis": {
+    "ratios": [
+      1.0,
+      1.5,
+      2.0,
+      2.5,
+      3.0,
+      3.5,
+      4.0,
+      4.5,
+      5.0,
+      5.5,
+      6.0,
+      6.5,
+      7.0,
+      7.5,
+      8.0,
+      8.5,
+      9.0,
+      9.5,
+      10.0,
+      10.5,
+      11.0,
+      11.5,
+      12.0,
+      12.5,
+      13.0,
+      13.5,
+      14.0,
+      14.5,
+      15.0
+    ],
+    "opt_prob_thresholds": [
+      0.475,
+      0.33,
+      0.33,
+      0.325,
+      0.255,
+      0.2,
+      0.2,
+      0.14,
+      0.135,
+      0.135,
+      0.135,
+      0.135,
+      0.135,
+      0.125,
+      0.105,
+      0.105,
+      0.105,
+      0.105,
+      0.105,
+      0.105,
+      0.105,
+      0.085,
+      0.085,
+      0.075,
+      0.065,
+      0.065,
+      0.065,
+      0.065,
+      0.045
+    ],
+    "cost_reduction_pct": [
+      3.17,
+      6.38,
+      10.03,
+      12.55,
+      15.35,
+      18.14,
+      20.88,
+      23.44,
+      25.69,
+      27.6,
+      29.2,
+      30.54,
+      31.7,
+      32.75,
+      34.47,
+      36.5,
+      38.3,
+      39.91,
+      41.36,
+      42.67,
+      43.86,
+      44.97,
+      46.09,
+      47.14,
+      48.21,
+      49.33,
+      50.37,
+      51.33,
+      52.35
+    ]
+  },
+  "ablation": [
+    {
+      "Feature_Set": "Base (Order + Payment + Temporal)",
+      "Num_Features": 8,
+      "AUC": 0.673,
+      "PR-AUC": 0.214,
+      "F1": 0.329
+    },
+    {
+      "Feature_Set": "Base + Geo/Census (0.35/0.25/0.15/0.15/0.10)",
+      "Num_Features": 13,
+      "AUC": 0.708,
+      "PR-AUC": 0.263,
+      "F1": 0.311
+    },
+    {
+      "Feature_Set": "Base + Geo/Census (Equal Weights)",
+      "Num_Features": 13,
+      "AUC": 0.707,
+      "PR-AUC": 0.264,
+      "F1": 0.312
+    },
+    {
+      "Feature_Set": "Full (+ Buyer History)",
+      "Num_Features": 16,
+      "AUC": 0.753,
+      "PR-AUC": 0.32,
+      "F1": 0.312
+    }
+  ],
+  "fairness": {
+    "tiers": [
+      {
+        "PIN_Tier": "Tier 1",
+        "N": 13130,
+        "True_RTO_Rate": 0.076,
+        "Flag_Rate": 0.257,
+        "FPR": 0.23,
+        "TPR": 0.574
+      },
+      {
+        "PIN_Tier": "Tier 2",
+        "N": 4561,
+        "True_RTO_Rate": 0.122,
+        "Flag_Rate": 0.403,
+        "FPR": 0.358,
+        "TPR": 0.727
+      },
+      {
+        "PIN_Tier": "Tier 3",
+        "N": 1893,
+        "True_RTO_Rate": 0.209,
+        "Flag_Rate": 0.635,
+        "FPR": 0.582,
+        "TPR": 0.836
+      }
+    ],
+    "dp_gap": 0.378,
+    "tpr_gap": 0.262,
+    "fpr_gap": 0.352
+  },
+  "shap_top10": [
+    {
+      "feature": "is_cod",
+      "mean_abs_shap": 0.1093
+    },
+    {
+      "feature": "prev_rto_count",
+      "mean_abs_shap": 0.0636
+    },
+    {
+      "feature": "is_first_order",
+      "mean_abs_shap": 0.0389
+    },
+    {
+      "feature": "installments",
+      "mean_abs_shap": 0.0267
+    },
+    {
+      "feature": "pin_tier",
+      "mean_abs_shap": 0.0233
+    },
+    {
+      "feature": "cod_risk_score",
+      "mean_abs_shap": 0.0199
+    },
+    {
+      "feature": "internet_penetration",
+      "mean_abs_shap": 0.0188
+    },
+    {
+      "feature": "low_review",
+      "mean_abs_shap": 0.0111
+    },
+    {
+      "feature": "mobile_penetration",
+      "mean_abs_shap": 0.0077
+    },
+    {
+      "feature": "electricity_access",
+      "mean_abs_shap": 0.0061
+    }
+  ]
+}

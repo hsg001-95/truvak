@@ -1,0 +1,54 @@
+{
+  "champion": "rto_model_v3",
+  "shadow": null,
+  "models": {
+    "rto_model_v1": {
+      "version": "rto_model_v1",
+      "artifact_path": "ml/rto_model_v1.pkl",
+      "data_snapshot": "data/synthetic_rto.csv",
+      "status": "archived",
+      "thresholds": {
+        "block_cod": 35.0,
+        "warn": 52.0
+      },
+      "metrics": {
+        "ROC_AUC": 0.754,
+        "PR_AUC": 0.314,
+        "ECE": 0.319
+      },
+      "registered_at": "2026-12-05T02:57:03Z"
+    },
+    "rto_model_v2": {
+      "version": "rto_model_v2",
+      "artifact_path": "ml/rto_model_v2.pkl",
+      "data_snapshot": "data/olist (temporal 60/20/20)",
+      "status": "archived",
+      "thresholds": {
+        "block_cod": 35.0,
+        "warn": 52.0
+      },
+      "metrics": {
+        "ROC_AUC": 0.5543,
+        "PR_AUC": 0.1617,
+        "ECE": 0.0506
+      },
+      "registered_at": "2026-12-05T02:57:03Z"
+    },
+    "rto_model_v3": {
+      "version": "rto_model_v3",
+      "artifact_path": "ml/rto_model_v3.pkl",
+      "data_snapshot": "data/olist v3 (distance, est_delivery, category/state priors)",
+      "status": "champion",
+      "thresholds": {
+        "block_cod": 35.0,
+        "warn": 52.0
+      },
+      "metrics": {
+        "ROC_AUC": 0.5879,
+        "PR_AUC": 0.1777,
+        "ECE": 0.0537
+      },
+      "registered_at": "2026-12-05T03:10:15Z"
+    }
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "non_completion": {
+    "Rule Baseline": {
+      "ROC_AUC": 0.5016,
+      "PR_AUC": 0.0048,
+      "Prec_at_Top10pct": 0.0036,
+      "Brier": 0.0533,
+      "ECE": 0.1418
+    },
+    "Logistic Regression": {
+      "ROC_AUC": 0.8071,
+      "PR_AUC": 0.0591,
+      "Prec_at_Top10pct": 0.0237,
+      "Brier": 0.2814,
+      "ECE": 0.5158
+    },
+    "LightGBM (Uncalibrated)": {
+      "ROC_AUC": 0.6699,
+      "PR_AUC": 0.0381,
+      "Prec_at_Top10pct": 0.0124,
+      "Brier": 0.1143,
+      "ECE": 0.2705
+    },
+    "LightGBM + Isotonic": {
+      "ROC_AUC": 0.657,
+      "PR_AUC": 0.0122,
+      "Prec_at_Top10pct": 0.0139,
+      "Brier": 0.0045,
+      "ECE": 0.0017
+    },
+    "segmented_lgbm_cal": {
+      "COD (boleto)": {
+        "N": 3543,
+        "PosRate": 0.0048,
+        "ROC_AUC": 0.6449,
+        "PR_AUC": 0.007
+      },
+      "Prepaid": {
+        "N": 15846,
+        "PosRate": 0.0044,
+        "ROC_AUC": 0.6618,
+        "PR_AUC": 0.0147
+      },
+      "Tier 1": {
+        "N": 13597,
+        "PosRate": 0.0052,
+        "ROC_AUC": 0.664,
+        "PR_AUC": 0.0154
+      },
+      "Tier 2": {
+        "N": 4112,
+        "PosRate": 0.0036,
+        "ROC_AUC": 0.6336,
+        "PR_AUC": 0.006
+      },
+      "Tier 3": {
+        "N": 1680,
+        "PosRate": 0.0006,
+        "ROC_AUC": 0.1203,
+        "PR_AUC": 0.0006
+      }
+    }
+  },
+  "adverse_outcome": {
+    "Rule Baseline": {
+      "ROC_AUC": 0.5109,
+      "PR_AUC": 0.1387,
+      "Prec_at_Top10pct": 0.1264,
+      "Brier": 0.146,
+      "ECE": 0.1366
+    },
+    "Logistic Regression": {
+      "ROC_AUC": 0.5488,
+      "PR_AUC": 0.1691,
+      "Prec_at_Top10pct": 0.1987,
+      "Brier": 0.2656,
+      "ECE": 0.373
+    },
+    "LightGBM (Uncalibrated)": {
+      "ROC_AUC": 0.5545,
+      "PR_AUC": 0.1645,
+      "Prec_at_Top10pct": 0.192,
+      "Brier": 0.2654,
+      "ECE": 0.3702
+    },
+    "LightGBM + Isotonic": {
+      "ROC_AUC": 0.5543,
+      "PR_AUC": 0.1617,
+      "Prec_at_Top10pct": 0.1909,
+      "Brier": 0.1214,
+      "ECE": 0.0506
+    },
+    "segmented_lgbm_cal": {
+      "COD (boleto)": {
+        "N": 3543,
+        "PosRate": 0.1445,
+        "ROC_AUC": 0.5258,
+        "PR_AUC": 0.1613
+      },
+      "Prepaid": {
+        "N": 15846,
+        "PosRate": 0.1339,
+        "ROC_AUC": 0.56,
+        "PR_AUC": 0.1619
+      },
+      "Tier 1": {
+        "N": 13597,
+        "PosRate": 0.1431,
+        "ROC_AUC": 0.5487,
+        "PR_AUC": 0.1657
+      },
+      "Tier 2": {
+        "N": 4112,
+        "PosRate": 0.1175,
+        "ROC_AUC": 0.6057,
+        "PR_AUC": 0.1679
+      },
+      "Tier 3": {
+        "N": 1680,
+        "PosRate": 0.1214,
+        "ROC_AUC": 0.5504,
+        "PR_AUC": 0.1458
+      }
+    }
+  }
+}

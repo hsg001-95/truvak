@@ -1,0 +1,14 @@
+{
+  "sequential_N": 200,
+  "seq_p50_ms": 29.46,
+  "seq_p95_ms": 52.86,
+  "seq_p99_ms": 58.85,
+  "concurrent_N": 500,
+  "concurrency": 8,
+  "ok_count": 500,
+  "total_time_s": 12.83,
+  "throughput_req_per_s": 39.0,
+  "conc_p50_ms": 142.66,
+  "conc_p95_ms": 641.04,
+  "conc_p99_ms": 1245.74
+}

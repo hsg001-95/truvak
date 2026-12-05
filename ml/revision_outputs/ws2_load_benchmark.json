@@ -1,0 +1,11 @@
+{
+  "workers": 8,
+  "concurrent_N": 1000,
+  "concurrency": 16,
+  "ok_count": 1000,
+  "total_time_s": 3.55,
+  "throughput_req_per_s": 281.3,
+  "p50_ms": 54.9,
+  "p95_ms": 87.8,
+  "p99_ms": 129.98
+}

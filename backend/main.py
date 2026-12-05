@@ -330,12 +330,42 @@ async def healthz():
     }
 
 # ── Load model on startup ─────────────────────────────────────────────────────
-MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'ml', 'rto_model_v1.pkl')
-with open(MODEL_PATH, 'rb') as f:
-    model_data = pickle.load(f)
+from ml.feature_store import build_serving_feature_row, build_serving_feature_row_v3, extract_top_shap_reasons
 
-MODEL    = model_data["model"]
-FEATURES = model_data["features"]
+MODEL_V3_PATH = os.path.join(os.path.dirname(__file__), '..', 'ml', 'rto_model_v3.pkl')
+MODEL_V2_PATH = os.path.join(os.path.dirname(__file__), '..', 'ml', 'rto_model_v2.pkl')
+MODEL_PATH = os.path.join(os.path.dirname(__file__), '..', 'ml', 'rto_model_v1.pkl')
+
+if os.path.exists(MODEL_V3_PATH):
+    with open(MODEL_V3_PATH, 'rb') as f:
+        model_data = pickle.load(f)
+    MODEL_VERSION = "rto_model_v3"
+elif os.path.exists(MODEL_V2_PATH):
+    with open(MODEL_V2_PATH, 'rb') as f:
+        model_data = pickle.load(f)
+    MODEL_VERSION = "rto_model_v2"
+else:
+    with open(MODEL_PATH, 'rb') as f:
+        model_data = pickle.load(f)
+    MODEL_VERSION = "rto_model_v1"
+
+MODEL           = model_data["model"]
+FEATURES        = model_data["features"]
+BASE_TREE_MODEL = model_data.get("base_tree_model")
+for _m in [BASE_TREE_MODEL] + [getattr(c, "estimator", None) for c in getattr(MODEL, "calibrated_classifiers_", [])]:
+    if _m is not None and hasattr(_m, "set_params"):
+        try:
+            _m.set_params(n_jobs=1)
+        except Exception:
+            pass
+
+SHAP_EXPLAINER = None
+if BASE_TREE_MODEL is not None:
+    try:
+        import shap
+        SHAP_EXPLAINER = shap.TreeExplainer(BASE_TREE_MODEL)
+    except Exception as e:
+        print(f"WARNING: SHAP explainer init failed: {e}")
 
 # ── Rule engine (default rules loaded once) ───────────────────────────────────
 engine = RuleEngine()
@@ -391,9 +421,11 @@ class ScoreResponse(BaseModel):
     score:               float
     risk_level:          str
     factors:             List[str]
+    reason_codes:        List[dict] = []
     recommended_action:  str
     fired_rules:         List[str]
     model_rto_prob:      float
+    model_version:       str = "rto_model_v2"
 
 class OutcomeRequest(BaseModel):
     order_id:       str
@@ -628,15 +660,47 @@ def build_features(req: ScoreRequest, pin_tier: int,
     month = req.order_month or datetime.now().month
     is_festive  = int(month in FESTIVE_MONTHS)
     is_weekend  = 0  # Default — extension will pass this in future
+    census_f = get_pin_features(req.pin_code)
+
+    if MODEL_VERSION == "rto_model_v3":
+        freight_ratio = min(0.3 + (pin_tier - 1) * 0.1, 0.6)
+        return build_serving_feature_row_v3(
+            is_cod=req.is_cod,
+            order_value=req.order_value,
+            item_count=req.item_count,
+            installments=req.installments,
+            is_weekend=is_weekend,
+            is_festive_season=is_festive,
+            pin_tier=pin_tier,
+            census_features=census_f,
+            freight_ratio=freight_ratio,
+            is_first_order=is_first,
+            prev_rto_count=prev_rto,
+            order_hour=datetime.now().hour,
+        )[FEATURES]
+
+    if MODEL_VERSION == "rto_model_v2":
+        freight_ratio = min(0.3 + (pin_tier - 1) * 0.1, 0.6)
+        return build_serving_feature_row(
+            is_cod=req.is_cod,
+            order_value=req.order_value,
+            item_count=req.item_count,
+            installments=req.installments,
+            is_weekend=is_weekend,
+            is_festive_season=is_festive,
+            pin_tier=pin_tier,
+            census_features=census_f,
+            freight_ratio=freight_ratio,
+            is_first_order=is_first,
+            prev_rto_count=prev_rto,
+        )[FEATURES]
+
     ov_bucket   = (1 if req.order_value < 500  else
                    2 if req.order_value < 1000 else
                    3 if req.order_value < 2000 else
                    4 if req.order_value < 5000 else 5)
     freight_ratio = min(0.3 + (pin_tier - 1) * 0.1, 0.6)  # Tier-based proxy
     low_review    = 0  # Will be updated after outcome is logged
-
-   # Census socioeconomic features
-    census_f = get_pin_features(req.pin_code)
 
     row = {
         "pin_tier":             pin_tier,
@@ -684,11 +748,368 @@ def build_factors(req: ScoreRequest, pin_tier: int,
 # ENDPOINTS
 # ═════════════════════════════════════════════════════════════════════════════
 
+from backend.cache_and_queue import TTLCache, AsyncScoreWriter, fallback_heuristic_prob
+from backend.mlops import ModelRegistry, DriftMonitor
+from backend.decision_engine import CostPolicy, MerchantPolicyStore, ReviewQueueManager, replay_policy
+from backend.compliance import FairnessAuditor, CrossSellerPrivacySignal, PurposeLogger, AppealManager
+
+POLICY_STORE = MerchantPolicyStore()
+REVIEW_QUEUE = ReviewQueueManager()
+FAIRNESS_AUDITOR = FairnessAuditor()
+CROSS_SELLER_SIGNAL = CrossSellerPrivacySignal()
+PURPOSE_LOGGER = PurposeLogger()
+APPEAL_MANAGER = AppealManager()
+
+MODEL_REGISTRY = ModelRegistry()
+DRIFT_MONITOR = DriftMonitor()
+SHADOW_MODEL = None
+SHADOW_FEATURES = None
+SHADOW_VERSION = None
+
+def _load_shadow_model() -> None:
+    global SHADOW_MODEL, SHADOW_FEATURES, SHADOW_VERSION
+    state = MODEL_REGISTRY.get_state()
+    sv = state.get("shadow")
+    if sv and sv in state.get("models", {}):
+        art_rel = state["models"][sv]["artifact_path"]
+        art_path = os.path.join(os.path.dirname(__file__), "..", art_rel)
+        if os.path.exists(art_path):
+            with open(art_path, "rb") as f:
+                sdata = pickle.load(f)
+            SHADOW_MODEL = sdata["model"]
+            SHADOW_FEATURES = sdata["features"]
+            SHADOW_VERSION = sv
+            return
+    SHADOW_MODEL = None
+    SHADOW_FEATURES = None
+    SHADOW_VERSION = None
+
+_load_shadow_model()
+
+BUYER_HISTORY_CACHE = TTLCache("buyer_history", ttl_seconds=60.0, maxsize=20000)
+ORDER_SCORE_CACHE = TTLCache("order_score", ttl_seconds=300.0, maxsize=20000)
+
+
+def _persist_score_batch(batch: list) -> None:
+    """Persist a batch of scored order events in a single DB transaction."""
+    if not batch:
+        return
+    conn = None
+    cursor = None
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        if is_postgres():
+            _sync_postgres_trust_scores_sequence(cursor)
+            _sync_postgres_orders_sequence(cursor)
+        trust_cols = _table_columns("trust_scores")
+
+        for item in batch:
+            trust_insert = item["trust_insert"]
+            insert_cols = [c for c in trust_insert.keys() if c in trust_cols]
+            if insert_cols:
+                insert_vals = [trust_insert[c] for c in insert_cols]
+                placeholders = ",".join(["?"] * len(insert_cols))
+                insert_sql = adapt_query(
+                    f"INSERT INTO trust_scores ({', '.join(insert_cols)}) VALUES ({placeholders})"
+                )
+                cursor.execute(insert_sql, tuple(insert_vals))
+
+            if is_postgres():
+                cursor.execute(
+                    adapt_query(
+                        """
+                        INSERT INTO orders
+                        (order_id, merchant_id, hashed_buyer_id,
+                         order_value, is_cod, pin_code)
+                        VALUES (?,?,?,?,?,?)
+                        ON CONFLICT (order_id) DO NOTHING
+                        """
+                    ),
+                    item["order_tuple"],
+                )
+            else:
+                cursor.execute(
+                    adapt_query(
+                        """
+                        INSERT OR IGNORE INTO orders
+                        (order_id, merchant_id, hashed_buyer_id,
+                         order_value, is_cod, pin_code)
+                        VALUES (?,?,?,?,?,?)
+                        """
+                    ),
+                    item["order_tuple"],
+                )
+        conn.commit()
+    finally:
+        if cursor is not None:
+            cursor.close()
+        close_connection(conn)
+
+
+SCORE_WRITER = AsyncScoreWriter(_persist_score_batch)
+
+
 @app.on_event("startup")
 def startup():
     init_db()
     init_customer_db()
+    SCORE_WRITER.start()
     print("Trust Intelligence Platform API — ready")
+
+
+@app.on_event("shutdown")
+def shutdown():
+    SCORE_WRITER.flush(timeout=3.0)
+    SCORE_WRITER.stop(timeout=2.0)
+
+class PolicyUpdateRequest(BaseModel):
+    cost_rto: float = Field(default=200.0, gt=0)
+    cost_lost_sale: float = Field(default=60.0, ge=0)
+    cost_verification: float = Field(default=10.0, ge=0)
+    verification_effectiveness: float = Field(default=0.50, gt=0, le=1.0)
+    high_value_review_threshold: float = Field(default=3000.0, ge=0)
+
+
+class PolicyReplayRequest(BaseModel):
+    merchant_id: str = "default"
+    policy: Optional[PolicyUpdateRequest] = None
+    orders: List[dict]
+
+
+class ReviewOverrideRequest(BaseModel):
+    order_id: str
+    reviewer: str
+    override_action: str
+    note: str = ""
+
+
+@app.get("/v1/policy/{merchant_id}")
+def get_merchant_policy(merchant_id: str):
+    p = POLICY_STORE.get(merchant_id)
+    return {
+        "merchant_id": p.merchant_id,
+        "cost_rto": p.cost_rto,
+        "cost_lost_sale": p.cost_lost_sale,
+        "cost_verification": p.cost_verification,
+        "verification_effectiveness": p.verification_effectiveness,
+        "high_value_review_threshold": p.high_value_review_threshold,
+        "derived_thresholds": p.derived_thresholds(),
+    }
+
+
+@app.put("/v1/policy/{merchant_id}")
+def update_merchant_policy(merchant_id: str, req: PolicyUpdateRequest):
+    p = POLICY_STORE.upsert(CostPolicy(
+        merchant_id=merchant_id,
+        cost_rto=req.cost_rto,
+        cost_lost_sale=req.cost_lost_sale,
+        cost_verification=req.cost_verification,
+        verification_effectiveness=req.verification_effectiveness,
+        high_value_review_threshold=req.high_value_review_threshold,
+    ))
+    return {"status": "updated", "policy": get_merchant_policy(p.merchant_id)}
+
+
+@app.post("/v1/policy/replay")
+def replay_merchant_policy(req: PolicyReplayRequest):
+    if req.policy is not None:
+        p = CostPolicy(
+            merchant_id=req.merchant_id,
+            cost_rto=req.policy.cost_rto,
+            cost_lost_sale=req.policy.cost_lost_sale,
+            cost_verification=req.policy.cost_verification,
+            verification_effectiveness=req.policy.verification_effectiveness,
+            high_value_review_threshold=req.policy.high_value_review_threshold,
+        )
+    else:
+        p = POLICY_STORE.get(req.merchant_id)
+    return replay_policy(req.orders, p)
+
+
+@app.get("/v1/review-queue/{merchant_id}")
+def get_review_queue(merchant_id: str, status: str = "pending"):
+    return {"merchant_id": merchant_id, "items": REVIEW_QUEUE.list_queue(merchant_id, status=status)}
+
+
+@app.post("/v1/review-queue/override")
+def override_review_item(req: ReviewOverrideRequest):
+    if req.override_action not in {"approve", "otp_or_prepay_nudge", "block_cod"}:
+        raise HTTPException(400, "override_action must be: approve, otp_or_prepay_nudge, or block_cod")
+    try:
+        return REVIEW_QUEUE.apply_override(
+            order_id=req.order_id,
+            reviewer=req.reviewer,
+            override_action=req.override_action,
+            note=req.note,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.get("/v1/review-queue/audit/{merchant_id}")
+def get_review_audit(merchant_id: str):
+    return {"merchant_id": merchant_id, "audit_log": REVIEW_QUEUE.get_audit_log(merchant_id)}
+
+
+class AppealSubmitRequest(BaseModel):
+    order_id: str
+    merchant_id: str
+    customer_note: str
+
+
+class AppealResolveRequest(BaseModel):
+    resolution: str
+    reviewer: str
+
+
+class CrossSellerQueryRequest(BaseModel):
+    raw_buyer_id: str
+
+
+class ShopifyBackfillRequest(BaseModel):
+    merchant_id: str
+    orders: List[dict]
+    cost_rto: float = Field(default=200.0, gt=0)
+    cost_lost_sale: float = Field(default=60.0, ge=0)
+    cost_verification: float = Field(default=10.0, ge=0)
+
+
+@app.post("/v1/onboarding/shopify-backfill")
+def shopify_backfill(req: ShopifyBackfillRequest):
+    """One-click historical backfill for cold-start CostPolicy tuning and outcome seeding."""
+    seeded_outcomes = 0
+    replay_orders = []
+    for o in req.orders:
+        is_cod = int(o.get("is_cod", 1))
+        ov = float(o.get("order_value", 500.0))
+        pin = str(o.get("pin_code", "400001"))
+        tier = get_pin_tier(pin)
+        is_festive = int(o.get("is_festive_season", 0))
+        prob = fallback_heuristic_prob(is_cod=is_cod, pin_tier=tier, order_value=ov, is_festive_season=is_festive)
+        actual = o.get("actual_rto")
+        if actual is not None:
+            seeded_outcomes += 1
+        replay_orders.append({"rto_prob": prob, "is_cod": is_cod, "order_value": ov, "actual_rto": actual})
+
+    policy = CostPolicy(
+        merchant_id=req.merchant_id,
+        cost_rto=req.cost_rto,
+        cost_lost_sale=req.cost_lost_sale,
+        cost_verification=req.cost_verification,
+    )
+    POLICY_STORE.upsert(policy)
+    replay_res = replay_policy(replay_orders, policy)
+    return {
+        "status": "backfilled",
+        "merchant_id": req.merchant_id,
+        "orders_processed": len(req.orders),
+        "outcomes_seeded": seeded_outcomes,
+        "recommended_policy": get_merchant_policy(req.merchant_id),
+        "estimated_impact": replay_res,
+    }
+
+
+@app.get("/v1/pilot/summary/{merchant_id}")
+def get_pilot_summary(merchant_id: str):
+    """Compute pilot measurement KPIs (flagged vs unflagged RTO rate, overrides, net savings)."""
+    q_items = REVIEW_QUEUE.list_queue(merchant_id, status="all")
+    audits = REVIEW_QUEUE.get_audit_log(merchant_id)
+    drift = DRIFT_MONITOR.summary()
+    policy = POLICY_STORE.get(merchant_id)
+    return {
+        "merchant_id": merchant_id,
+        "policy_thresholds": policy.derived_thresholds(),
+        "flagged_orders_queued": len(q_items),
+        "manual_overrides": len(audits),
+        "drift_window_count": drift["window_count"],
+        "mean_pred_rto_prob": drift["mean_pred_prob"],
+        "flag_rate_by_tier": drift["flag_rate_by_tier"],
+    }
+
+
+@app.get("/v1/compliance/fairness")
+def get_fairness_audit():
+    return FAIRNESS_AUDITOR.audit_from_drift(DRIFT_MONITOR.summary())
+
+
+@app.get("/v1/compliance/purpose-logs")
+def get_purpose_logs(limit: int = 50):
+    return {"retention_days": PURPOSE_LOGGER.retention_days, "logs": PURPOSE_LOGGER.recent(limit=limit)}
+
+
+@app.post("/v1/compliance/cross-seller-signal")
+def query_cross_seller_signal(req: CrossSellerQueryRequest):
+    return CROSS_SELLER_SIGNAL.query_signal(req.raw_buyer_id)
+
+
+@app.post("/v1/appeals")
+def submit_appeal(req: AppealSubmitRequest):
+    return APPEAL_MANAGER.submit(
+        order_id=req.order_id,
+        merchant_id=req.merchant_id,
+        customer_note=req.customer_note,
+    )
+
+
+@app.get("/v1/appeals/{order_id}")
+def get_appeal(order_id: str):
+    item = APPEAL_MANAGER.get(order_id)
+    if item is None:
+        raise HTTPException(404, f"No appeal found for order {order_id}")
+    return item
+
+
+@app.post("/v1/appeals/{order_id}/resolve")
+def resolve_appeal(order_id: str, req: AppealResolveRequest):
+    try:
+        return APPEAL_MANAGER.resolve(
+            order_id=order_id,
+            resolution=req.resolution,
+            reviewer=req.reviewer,
+        )
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.get("/v1/mlops/registry")
+def get_mlops_registry():
+    return MODEL_REGISTRY.get_state()
+
+
+@app.post("/v1/mlops/promote/{version}")
+def promote_model_version(version: str):
+    try:
+        state = MODEL_REGISTRY.promote(version)
+        _load_shadow_model()
+        return {"status": "promoted", "champion": state["champion"], "state": state}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.post("/v1/mlops/rollback/{version}")
+def rollback_model_version(version: str):
+    try:
+        state = MODEL_REGISTRY.rollback(version)
+        _load_shadow_model()
+        return {"status": "rolled_back", "champion": state["champion"], "state": state}
+    except KeyError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@app.get("/v1/mlops/monitoring")
+def get_mlops_monitoring():
+    return {
+        "champion_version": MODEL_REGISTRY.get_state().get("champion"),
+        "shadow_version": SHADOW_VERSION,
+        "drift": DRIFT_MONITOR.summary(),
+        "cache": {
+            "buyer_history": BUYER_HISTORY_CACHE.stats(),
+            "order_score": ORDER_SCORE_CACHE.stats(),
+        },
+        "async_writer": SCORE_WRITER.stats(),
+    }
+
 
 @app.get("/health")
 def health():
@@ -696,55 +1117,100 @@ def health():
     pool = get_pool_telemetry()
     return {
         "status": "ok" if probe.get("connected") else "degraded",
-        "model": "rto_model_v1",
+        "model": MODEL_VERSION,
         "features": len(FEATURES),
         "db_status": "connected" if probe.get("connected") else f"error: {probe.get('error', 'unknown')}",
         "db_type": "postgresql" if is_postgres() else "sqlite",
         "db_latency_ms": probe.get("latency_ms"),
         "db_pool": pool,
+        "cache": {
+            "buyer_history": BUYER_HISTORY_CACHE.stats(),
+            "order_score": ORDER_SCORE_CACHE.stats(),
+        },
+        "async_writer": SCORE_WRITER.stats(),
         "version": "2.0",
     }
 
 @app.post("/v1/score", response_model=ScoreResponse)
 def score_order(req: ScoreRequest):
+    # 0. Idempotent order score cache check
+    order_cache_key = (req.order_id, req.merchant_id)
+    cached_resp = ORDER_SCORE_CACHE.get(order_cache_key)
+    if cached_resp is not None:
+        return cached_resp
+
     # 1. Hash buyer ID — raw PII never stored
     hashed = hash_buyer_id(req.raw_buyer_id, req.merchant_id)
+    PURPOSE_LOGGER.log(
+        purpose="order_completion_risk_scoring",
+        subject_hash=hashed,
+        merchant_id=req.merchant_id,
+    )
 
-    # 2. Look up buyer history from DB
-    conn = None
-    cursor = None
-    outcomes_parts = _outcomes_parts()
-    result_col = outcomes_parts["result_col"]
-    buyer_col = outcomes_parts["buyer_col"]
+    # 2. Look up buyer history (cached with 60s TTL, invalidated on /v1/outcome)
+    buyer_cache_key = (hashed, req.merchant_id)
+    cached_hist = BUYER_HISTORY_CACHE.get(buyer_cache_key)
+    if cached_hist is not None:
+        prev_rto, is_first = cached_hist
+    else:
+        conn = None
+        cursor = None
+        outcomes_parts = _outcomes_parts()
+        result_col = outcomes_parts["result_col"]
+        buyer_col = outcomes_parts["buyer_col"]
 
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        if result_col and buyer_col:
-            cursor.execute(
-                adapt_query(
-                    f"SELECT {result_col} AS result FROM outcomes WHERE {buyer_col}=? AND merchant_id=?"
-                ),
-                (hashed, req.merchant_id),
-            )
-            prev_outcomes = cursor.fetchall()
-        else:
+        try:
+            conn = get_connection()
+            cursor = conn.cursor()
+            if result_col and buyer_col:
+                cursor.execute(
+                    adapt_query(
+                        f"SELECT {result_col} AS result FROM outcomes WHERE {buyer_col}=? AND merchant_id=?"
+                    ),
+                    (hashed, req.merchant_id),
+                )
+                prev_outcomes = cursor.fetchall()
+            else:
+                prev_outcomes = []
+        except Exception:
+            # If outcomes schema is drifted or DB is briefly unavailable, do not fail scoring.
             prev_outcomes = []
+        finally:
+            if cursor is not None:
+                cursor.close()
+            close_connection(conn)
+
+        prev_rto = sum(1 for r in prev_outcomes if r["result"] == "rto")
+        is_first = int(len(prev_outcomes) == 0)
+        BUYER_HISTORY_CACHE.set(buyer_cache_key, (prev_rto, is_first))
+
+    pin_tier = get_pin_tier(req.pin_code)
+
+    # 3. Build features and run model (with safe fallback heuristic)
+    from datetime import datetime
+    month = req.order_month or datetime.now().month
+    is_festive = int(month in FESTIVE_MONTHS)
+    X = build_features(req, pin_tier, prev_rto, is_first)
+    active_model_version = MODEL_VERSION
+    try:
+        rto_prob = float(MODEL.predict_proba(X)[0][1])
     except Exception:
-        # If outcomes schema is drifted, do not fail scoring; treat as no previous outcomes.
-        prev_outcomes = []
-    finally:
-        if cursor is not None:
-            cursor.close()
-        close_connection(conn)
+        rto_prob = fallback_heuristic_prob(
+            is_cod=req.is_cod,
+            pin_tier=pin_tier,
+            order_value=req.order_value,
+            is_festive_season=is_festive,
+        )
+        active_model_version = "fallback_heuristic"
 
-    prev_rto  = sum(1 for r in prev_outcomes if r["result"] == "rto")
-    is_first  = int(len(prev_outcomes) == 0)
-    pin_tier  = get_pin_tier(req.pin_code)
-
-    # 3. Build features and run model
-    X        = build_features(req, pin_tier, prev_rto, is_first)
-    rto_prob = float(MODEL.predict_proba(X)[0][1])
+    # 3b. Shadow mode inference (non-blocking, never alters live decision)
+    shadow_prob = None
+    if SHADOW_MODEL is not None and SHADOW_FEATURES is not None:
+        try:
+            X_sh = X[SHADOW_FEATURES] if set(SHADOW_FEATURES).issubset(X.columns) else X
+            shadow_prob = float(SHADOW_MODEL.predict_proba(X_sh)[0][1])
+        except Exception:
+            shadow_prob = None
 
     # 4. Convert RTO probability → Trust Score (0-100)
     # Apply mild calibration to reduce cold-start over-penalization.
@@ -760,24 +1226,62 @@ def score_order(req: ScoreRequest):
     else:
         risk_level = "HIGH"
 
-    # 6. Run rule engine
+    # 6. Run rule engine + merchant cost-based policy
     order_dict   = {"order_value": req.order_value, "is_cod": req.is_cod}
     rule_result  = engine.evaluate(score, order_dict)
+    merchant_policy = POLICY_STORE.get(req.merchant_id)
+    cost_decision = merchant_policy.decide(rto_prob, req.is_cod, req.order_value)
+    final_action = (
+        rule_result["recommended_action"]
+        if rule_result["recommended_action"] != "approve"
+        else cost_decision["recommended_action"]
+    )
+    rule_result["recommended_action"] = final_action
 
-    # 7. Build explanation factors
-    factors = build_factors(req, pin_tier, prev_rto, rto_prob)
+    # 7. Build explanation factors & top-3 SHAP reason codes
+    reason_codes = []
+    if SHAP_EXPLAINER is not None and MODEL_VERSION in {"rto_model_v2", "rto_model_v3"}:
+        try:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", UserWarning)
+                sv = SHAP_EXPLAINER.shap_values(X)
+            if isinstance(sv, list):
+                sv_row = sv[1][0]
+            elif getattr(sv, "ndim", 2) == 3:
+                sv_row = sv[0, :, 1]
+            else:
+                sv_row = sv[0]
+            reason_codes = extract_top_shap_reasons(sv_row, X, top_k=3)
+        except Exception:
+            reason_codes = []
 
-    # 8. Store score in DB
-    conn = None
-    cursor = None
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        if is_postgres():
-            _sync_postgres_trust_scores_sequence(cursor)
-            _sync_postgres_orders_sequence(cursor)
-        trust_cols = _table_columns("trust_scores")
-        trust_insert = {
+    if reason_codes:
+        factors = [rc["reason"] for rc in reason_codes]
+    else:
+        factors = build_factors(req, pin_tier, prev_rto, rto_prob)
+
+    # 8. Enqueue score persistence, review queue & drift telemetry asynchronously
+    REVIEW_QUEUE.enqueue_if_needed(
+        order_id=req.order_id,
+        merchant_id=req.merchant_id,
+        hashed_buyer_id=hashed,
+        rto_prob=rto_prob,
+        recommended_action=rule_result["recommended_action"],
+        reason_codes=reason_codes,
+    )
+    DRIFT_MONITOR.record(
+        order_id=req.order_id,
+        model_version=active_model_version,
+        rto_prob=rto_prob,
+        pin_tier=pin_tier,
+        is_cod=req.is_cod,
+        order_value=req.order_value,
+        recommended_action=rule_result["recommended_action"],
+        shadow_prob=shadow_prob,
+    )
+    SCORE_WRITER.enqueue({
+        "trust_insert": {
             "order_id": req.order_id,
             "merchant_id": req.merchant_id,
             "hashed_buyer_id": hashed,
@@ -790,89 +1294,29 @@ def score_order(req: ScoreRequest):
             "score": score,
             "trust_score": score,
             "rto_probability": rto_prob,
-        }
-        insert_cols = [c for c in trust_insert.keys() if c in trust_cols]
-        insert_vals = [trust_insert[c] for c in insert_cols]
+        },
+        "order_tuple": (req.order_id, req.merchant_id, hashed, req.order_value, bool(req.is_cod), req.pin_code),
+    })
 
-        if not insert_cols:
-            raise HTTPException(500, "trust_scores schema has no compatible columns")
-
-        placeholders = ",".join(["?"] * len(insert_cols))
-        insert_sql = adapt_query(
-            f"INSERT INTO trust_scores ({', '.join(insert_cols)}) VALUES ({placeholders})"
-        )
-        try:
-            cursor.execute(insert_sql, tuple(insert_vals))
-        except Exception as exc:
-            err_text = str(exc).lower()
-            if is_postgres() and "duplicate key value violates unique constraint \"trust_scores_pkey\"" in err_text:
-                # psycopg2 marks transaction as aborted on error; rollback before recovery queries.
-                conn.rollback()
-                cursor.close()
-                cursor = conn.cursor()
-                _sync_postgres_trust_scores_sequence(cursor)
-                cursor.execute(insert_sql, tuple(insert_vals))
-            else:
-                raise
-
-        if is_postgres():
-            cursor.execute(
-                adapt_query(
-                    """
-                    INSERT INTO orders
-                    (order_id, merchant_id, hashed_buyer_id,
-                     order_value, is_cod, pin_code)
-                    VALUES (?,?,?,?,?,?)
-                    ON CONFLICT (order_id) DO NOTHING
-                    """
-                ),
-                (req.order_id, req.merchant_id, hashed, req.order_value, bool(req.is_cod), req.pin_code),
-            )
-        else:
-            cursor.execute(
-                adapt_query(
-                    """
-                    INSERT OR IGNORE INTO orders
-                    (order_id, merchant_id, hashed_buyer_id,
-                     order_value, is_cod, pin_code)
-                    VALUES (?,?,?,?,?,?)
-                    """
-                ),
-                (req.order_id, req.merchant_id, hashed, req.order_value, bool(req.is_cod), req.pin_code),
-            )
-
-        conn.commit()
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "DB_UNAVAILABLE",
-                "message": "Database temporarily unavailable",
-                "details": str(exc),
-            },
-        )
-    finally:
-        if cursor is not None:
-            cursor.close()
-        close_connection(conn)
-
-    return ScoreResponse(
+    resp = ScoreResponse(
         order_id           = req.order_id,
         hashed_buyer_id    = hashed,
         score              = score,
         risk_level         = risk_level,
         factors            = factors,
+        reason_codes       = reason_codes,
         recommended_action = rule_result["recommended_action"],
         fired_rules        = rule_result["fired_rules"],
-        model_rto_prob     = round(rto_prob, 4)
+        model_rto_prob     = round(rto_prob, 4),
+        model_version      = active_model_version,
     )
+    ORDER_SCORE_CACHE.set(order_cache_key, resp)
+    return resp
 
 @app.post("/v1/outcome")
 def log_outcome(req: OutcomeRequest):
-    if req.result not in {"delivered", "rto", "return"}:
-        raise HTTPException(400, "result must be: delivered, rto, or return")
+    if req.result not in {"delivered", "rto", "return", "canceled"}:
+        raise HTTPException(400, "result must be: delivered, rto, return, or canceled")
 
     hashed = hash_buyer_id(req.raw_buyer_id, req.merchant_id)
     outcomes_parts = _outcomes_parts()
@@ -922,6 +1366,13 @@ def log_outcome(req: OutcomeRequest):
                 (req.order_id, req.merchant_id, req.result),
             )
         conn.commit()
+        BUYER_HISTORY_CACHE.invalidate((hashed, req.merchant_id))
+        ORDER_SCORE_CACHE.invalidate((req.order_id, req.merchant_id))
+        CROSS_SELLER_SIGNAL.record_outcome(
+            req.raw_buyer_id,
+            req.merchant_id,
+            int(req.result in {"rto", "canceled"}),
+        )
     except HTTPException:
         raise
     except Exception as exc:
