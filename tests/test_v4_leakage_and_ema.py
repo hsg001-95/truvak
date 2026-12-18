@@ -11,6 +11,7 @@ if ROOT not in sys.path:
 
 from ml.v4_features import compute_asof_ema_features
 from ml.train_real_v4 import embargo_temporal_split
+from ml.feature_store import build_serving_feature_row_v3, compute_order_value_bucket, compute_freight_ratio
 
 
 class TestV4LeakageAndEMA(unittest.TestCase):
@@ -75,6 +76,21 @@ class TestV4LeakageAndEMA(unittest.TestCase):
             os.environ["TRUVAK_HOLDOUT_RATE"] = "0.03"
             if os.path.exists(tmp_db.name):
                 os.remove(tmp_db.name)
+
+    def test_rf1_offline_online_feature_parity(self):
+        # Verify offline helper formulas match online build_serving_feature_row_v3 exactly
+        ov, fv, wt, dist, est = 350.0, 35.0, 1400.0, 400.0, 12.0
+        fr = compute_freight_ratio(fv, ov)
+        df = build_serving_feature_row_v3(
+            is_cod=1, order_value=ov, item_count=2, installments=1,
+            is_weekend=0, is_festive_season=1, pin_tier=2,
+            freight_ratio=fr, product_weight_g=wt,
+            distance_km=dist, estimated_delivery_days=est,
+        )
+        self.assertEqual(int(df.iloc[0]["order_value_bucket"]), compute_order_value_bucket(ov))
+        self.assertAlmostEqual(float(df.iloc[0]["freight_ratio"]), fr, places=6)
+        self.assertAlmostEqual(float(df.iloc[0]["freight_per_kg"]), fv / (wt / 1000.0), places=5)
+        self.assertAlmostEqual(float(df.iloc[0]["est_days_per_100km"]), est / (dist / 100.0), places=5)
 
 
 if __name__ == "__main__":

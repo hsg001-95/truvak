@@ -22,7 +22,10 @@ if ROOT not in sys.path:
 
 def check_unit_tests() -> None:
     loader = unittest.TestLoader()
-    suite = loader.discover(os.path.join(ROOT, "tests"), pattern="test_workstream*.py")
+    suite = unittest.TestSuite([
+        loader.discover(os.path.join(ROOT, "tests"), pattern="test_workstream*.py"),
+        loader.discover(os.path.join(ROOT, "tests"), pattern="test_v4_*.py"),
+    ])
     runner = unittest.TextTestRunner(verbosity=2)
     res = runner.run(suite)
     if not res.wasSuccessful():
