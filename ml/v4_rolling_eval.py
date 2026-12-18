@@ -137,7 +137,8 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
     ]
     CAT_COLS = ["product_category_name", "customer_state", "seller_state"]
 
-    pooled = {k: [] for k in ["y", "tier", "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B5_mit_pred", "B5_unmit_pred"]}
+    pooled = {k: [] for k in ["y", "tier", "B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B5_mit_pred"]}
+    pooled_val_preds = {k: [] for k in ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"]}
     per_window = []
 
     for w_i, (s_frac, e_frac) in enumerate(windows, start=1):
@@ -164,17 +165,22 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
 
         y_tr, y_va, y_te = tr_df[target_col].values, va_df[target_col].values, te_df[target_col].values
 
+        # B0, B1
         p_b0 = np.full(len(y_te), float(y_tr.mean()))
         p_b1 = rule_baseline(te_df)
+        p_b0_va = np.full(len(y_va), float(y_tr.mean()))
+        p_b1_va = rule_baseline(va_df)
 
         lr_v3 = Pipeline([("sc", StandardScaler()), ("clf", LogisticRegression(C=0.2, max_iter=500, random_state=SEED))]).fit(tr_df[V3_NUM], y_tr)
         p_b2 = lr_v3.predict_proba(te_df[V3_NUM])[:, 1]
+        p_b2_va = lr_v3.predict_proba(va_df[V3_NUM])[:, 1]
 
         lgb_v3 = LGBMClassifier(n_estimators=200, max_depth=5, learning_rate=0.04, num_leaves=23, min_child_samples=60, random_state=SEED, verbose=-1, n_jobs=4).fit(tr_df[V3_NUM], y_tr)
         xgb_v3 = XGBClassifier(n_estimators=200, max_depth=4, learning_rate=0.04, min_child_weight=40, tree_method="hist", device=XGB_DEVICE, random_state=SEED, eval_metric="logloss", n_jobs=4).fit(tr_df[V3_NUM], y_tr)
         cal_lgb_v3 = CalibratedClassifierCV(FrozenEstimator(lgb_v3), method=cal_method).fit(va_df[V3_NUM], y_va)
         cal_xgb_v3 = CalibratedClassifierCV(FrozenEstimator(xgb_v3), method=cal_method).fit(va_df[V3_NUM], y_va)
         p_b3 = 0.25 * p_b2 + 0.40 * cal_lgb_v3.predict_proba(te_df[V3_NUM])[:, 1] + 0.35 * cal_xgb_v3.predict_proba(te_df[V3_NUM])[:, 1]
+        p_b3_va = 0.25 * p_b2_va + 0.40 * cal_lgb_v3.predict_proba(va_df[V3_NUM])[:, 1] + 0.35 * cal_xgb_v3.predict_proba(va_df[V3_NUM])[:, 1]
 
         lr_v4 = Pipeline([("sc", StandardScaler()), ("clf", LogisticRegression(C=0.2, max_iter=500, random_state=SEED))]).fit(tr_df[V4_NUM], y_tr)
         lgb_v4 = LGBMClassifier(n_estimators=200, max_depth=5, learning_rate=0.04, num_leaves=23, min_child_samples=60, random_state=SEED, verbose=-1, n_jobs=4).fit(tr_df[V4_NUM], y_tr)
@@ -182,6 +188,7 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
         cal_lgb_v4 = CalibratedClassifierCV(FrozenEstimator(lgb_v4), method=cal_method).fit(va_df[V4_NUM], y_va)
         cal_xgb_v4 = CalibratedClassifierCV(FrozenEstimator(xgb_v4), method=cal_method).fit(va_df[V4_NUM], y_va)
         p_b4 = 0.25 * lr_v4.predict_proba(te_df[V4_NUM])[:, 1] + 0.40 * cal_lgb_v4.predict_proba(te_df[V4_NUM])[:, 1] + 0.35 * cal_xgb_v4.predict_proba(te_df[V4_NUM])[:, 1]
+        p_b4_va = 0.25 * lr_v4.predict_proba(va_df[V4_NUM])[:, 1] + 0.40 * cal_lgb_v4.predict_proba(va_df[V4_NUM])[:, 1] + 0.35 * cal_xgb_v4.predict_proba(va_df[V4_NUM])[:, 1]
 
         cb_cols = V4_NUM + CAT_COLS
         cb_kw = dict(iterations=350, depth=5, learning_rate=0.04, l2_leaf_reg=5.0, random_seed=SEED, verbose=0, task_type=CB_TASK_TYPE, cat_features=CAT_COLS)
@@ -192,12 +199,11 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
         p_b5_va = cal_cb_v4.predict_proba(va_df[cb_cols])[:, 1]
         p_b5 = cal_cb_v4.predict_proba(te_df[cb_cols])[:, 1]
 
-        # Leakage-free fairness mitigation: fit global & per-tier top-10% thresholds STRICTLY on va_df
-        global_th_va = float(np.quantile(p_b5_va, 0.90))
-        b5_unmit = (p_b5 >= global_th_va).astype(int)
+        # Canonical flagging definition (R-R2): validation-fitted global 90th-percentile threshold
         b5_mit = np.zeros(len(y_te), dtype=int)
         va_tiers = va_df["pin_tier"].values
         te_tiers = te_df["pin_tier"].values
+        global_th_va = float(np.quantile(p_b5_va, 0.90))
         for t in [1, 2, 3]:
             m_va = va_tiers == t
             m_te = te_tiers == t
@@ -218,15 +224,22 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
             safe_logit(cb_v4.predict_proba(te_df[cb_cols])[:, 1]),
         ])
         meta_lr = LogisticRegression(C=0.5, max_iter=500, random_state=SEED).fit(val_meta, y_va)
+        p_b6_va = meta_lr.predict_proba(val_meta)[:, 1]
         p_b6 = meta_lr.predict_proba(te_meta)[:, 1]
 
+        p_b7_va = p_b5_va.copy()
         p_b7 = p_b5.copy()
         for cod_val in [0, 1]:
             m_va = va_df["is_cod"].values == cod_val
             m_te = te_df["is_cod"].values == cod_val
             if m_va.sum() >= 50 and y_va[m_va].sum() >= 5 and m_te.sum() > 0:
                 cal_seg = CalibratedClassifierCV(FrozenEstimator(cb_v4), method=cal_method).fit(va_df.loc[m_va, cb_cols], y_va[m_va])
+                p_b7_va[m_va] = cal_seg.predict_proba(va_df.loc[m_va, cb_cols])[:, 1]
                 p_b7[m_te] = cal_seg.predict_proba(te_df.loc[m_te, cb_cols])[:, 1]
+
+        for k, arr_va in [("B0", p_b0_va), ("B1", p_b1_va), ("B2", p_b2_va), ("B3", p_b3_va), ("B4", p_b4_va), ("B5", p_b5_va), ("B6", p_b6_va), ("B7", p_b7_va)]:
+            th_k = float(np.quantile(arr_va, 0.90))
+            pooled_val_preds[k].append((eval_arr := locals()[f"p_{k.lower()}"] >= th_k).astype(int))
 
         per_window.append({
             "window": w_i,
@@ -241,7 +254,6 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
 
         pooled["y"].append(y_te)
         pooled["tier"].append(te_tiers)
-        pooled["B5_unmit_pred"].append(b5_unmit)
         pooled["B5_mit_pred"].append(b5_mit)
         for k, arr in [("B0", p_b0), ("B1", p_b1), ("B2", p_b2), ("B3", p_b3), ("B4", p_b4), ("B5", p_b5), ("B6", p_b6), ("B7", p_b7)]:
             pooled[k].append(arr)
@@ -272,8 +284,7 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
         diff = paired_diff_ci(y_all, p, p_b3_all) if k != "B3" else None
         if k in {"B4", "B5", "B6", "B7"}:
             pvals_for_holm[k] = diff["p_val_one_sided"]
-        th_10 = float(np.quantile(p, 0.90))
-        fair = evaluate_predictions(tiers_all, y_all, (p >= th_10).astype(int))
+        fair = evaluate_predictions(tiers_all, y_all, np.concatenate(pooled_val_preds[k]))
         models_out[k] = {
             "PR_AUC": pr, "lift_vs_base": lift, "P10": p10, "Capture_10pct": cap10,
             "ROC_AUC": auc, "ECE": ece, "Band_ECE_0.05_0.35": band["band_ece"], "Band_N": band["band_n"],
@@ -305,8 +316,8 @@ def run_rolling(df: pd.DataFrame, target_col: str, cal_method: str) -> dict:
     b6_vs_b4 = paired_diff_ci(y_all, preds_all["B6"], preds_all["B4"])
     print(f"  [R-M6 Paired B6 vs B4] dPR={b6_vs_b4['delta_PR_AUC']:+.4f} {b6_vs_b4['delta_PR_AUC_ci']} excl0={b6_vs_b4['pr_ci_excludes_zero']}")
 
-    # Leakage-free G4 validation-fitted fairness mitigation summary
-    unmit_eval = evaluate_predictions(tiers_all, y_all, np.concatenate(pooled["B5_unmit_pred"]))
+    # Leakage-free G4 validation-fitted fairness mitigation summary (canonical definition)
+    unmit_eval = evaluate_predictions(tiers_all, y_all, np.concatenate(pooled_val_preds["B5"]))
     mit_eval = evaluate_predictions(tiers_all, y_all, np.concatenate(pooled["B5_mit_pred"]))
     print(f"  [G4 Val-Fitted Mitigation on B5] DP: {unmit_eval['dp_gap']:.4f}->{mit_eval['dp_gap']:.4f} | FPR_gap: {unmit_eval['worst_fpr_gap']:.4f}->{mit_eval['worst_fpr_gap']:.4f} | Cap: {unmit_eval['capture_rate']:.4f}->{mit_eval['capture_rate']:.4f} | Prec: {unmit_eval['precision_at_op']:.4f}->{mit_eval['precision_at_op']:.4f}")
 

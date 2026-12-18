@@ -31,24 +31,25 @@ def main():
         f"- On pooled rolling real-label evaluation (`N = {rb['non_completion']['pooled_N']:,}`, `182` positives, `0.417%` base rate), v4 features (`B4`) **improve** `non_completion` ranking over the v3 blend (`B3`): `PR-AUC` rises from `{rb['non_completion']['models']['B3']['PR_AUC']:.4f}` (`1.61×` base rate) to **`{rb['non_completion']['models']['B4']['PR_AUC']:.4f}`** (`2.83×` base rate), `ΔPR-AUC = +0.0065 [0.0010, 0.0183]` (Holm-significant).",
         f"- **Simpler blend preferred (`R-M6`)**: Temporal stacking (`B6`, `PR-AUC = {rb['non_completion']['models']['B6']['PR_AUC']:.4f}`) does not beat `B4` (`paired ΔPR-AUC = {rb['non_completion']['b6_vs_b4_paired']['delta_PR_AUC']:+.4f} {rb['non_completion']['b6_vs_b4_paired']['delta_PR_AUC_ci']}`), so `B4` is the stronger candidate.",
         f"- **Negative result on `composite_adverse`**: Broad composite outcomes (`7,969` positives, `18.268%` base rate) are **not** improved over `B3` (`PR-AUC = {rb['composite_adverse']['models']['B3']['PR_AUC']:.4f}` vs. `B4–B7 = 0.2064–0.2268`), and `G2`/`G3` fail; reported as a known limitation driven by temporal clustering.",
-        "- **Fairness threshold mitigation**: Validation-fitted per-tier thresholds narrow `non_completion` tier gaps (`DP Gap`: `0.1004` $\\rightarrow$ `0.0126`, `FPR Gap`: `0.0988` $\\rightarrow$ `0.0114`) at a stated capture-rate cost (`0.3956` $\\rightarrow$ `0.3571`).",
+        f"- **Fairness threshold mitigation**: Validation-fitted per-tier thresholds narrow `non_completion` tier gaps (`DP Gap`: `{rb['non_completion']['g4_val_fitted_mitigation_b5']['before']['dp_gap']:.4f}` $\\rightarrow$ `{rb['non_completion']['g4_val_fitted_mitigation_b5']['after']['dp_gap']:.4f}`, `FPR Gap`: `{rb['non_completion']['g4_val_fitted_mitigation_b5']['before']['worst_fpr_gap']:.4f}` $\\rightarrow$ `{rb['non_completion']['g4_val_fitted_mitigation_b5']['after']['worst_fpr_gap']:.4f}`) at a stated capture-rate cost (`{rb['non_completion']['g4_val_fitted_mitigation_b5']['before']['capture_rate']:.4f}` $\\rightarrow$ `{rb['non_completion']['g4_val_fitted_mitigation_b5']['after']['capture_rate']:.4f}`).",
         "- **India-specific signals**: Address quality (`ml/address_quality.py`) and checkout intent (`POST /v1/checkout-events`) remain unvalidated until Indian merchant pilot data exists.",
         "",
         "## 2. Pooled Rolling Evaluation (`B0`–`B7`, 23-Day Embargo per Fold)",
+        "- **Canonical Operating-Point & Fairness Definition (`R-R2`)**: All `DP Gap` and `FPR Gap` numbers use the **validation-fitted global 90th-percentile (`top-10%`) threshold** (`th` fitted on `va_df` per fold, applied to `te_df`). Mitigated `B5` uses validation-fitted per-tier 90th-percentile thresholds.",
     ]
 
     for target in ["non_completion", "composite_adverse"]:
         t_data = rb[target]
         lines.append(f"\n### Target: `{target}` (`N = {t_data['pooled_N']:,}`, `Positives = {t_data['pooled_positives']:,}`, `Base Rate = {t_data['pooled_base_rate']:.3%}`)")
-        lines.append("| Model | PR-AUC (Lift) | P@10% | Cap@10% | ROC-AUC | Overall ECE | Band ECE (N in 0.05–0.35) | Slope | $\\Delta$PR-AUC vs. B3 (95% CI) | Holm Sig. |")
-        lines.append("|---|---|---|---|---|---|---|---|---|---|")
+        lines.append("| Model | PR-AUC (Lift) | P@10% | Cap@10% | ROC-AUC | Overall ECE | Band ECE (N in 0.05–0.35) | Slope | DP Gap | FPR Gap | $\\Delta$PR-AUC vs. B3 (95% CI) | Holm Sig. |")
+        lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
         for k in ["B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7"]:
             m = t_data["models"][k]
             d = m["vs_B3"]
             d_str = f"`{d['delta_PR_AUC']:+.4f}` `[{d['delta_PR_AUC_ci'][0]:.4f}, {d['delta_PR_AUC_ci'][1]:.4f}]`" if d else "`REF (B3)`"
             holm_str = f"`{d.get('holm_significant_0.05', '—')}`" if d else "`—`"
             lines.append(
-                f"| {k} | `{m['PR_AUC']:.4f}` (`{m['lift_vs_base']:.2f}×`) | `{m['P10']:.4f}` | `{m['Capture_10pct']:.4f}` | `{m['ROC_AUC']:.4f}` | `{m['ECE']:.4f}` | `{m['Band_ECE_0.05_0.35']}` (`N={m['Band_N']}`) | `{m['Cal_Slope']}` | {d_str} | {holm_str} |"
+                f"| {k} | `{m['PR_AUC']:.4f}` (`{m['lift_vs_base']:.2f}×`) | `{m['P10']:.4f}` | `{m['Capture_10pct']:.4f}` | `{m['ROC_AUC']:.4f}` | `{m['ECE']:.4f}` | `{m['Band_ECE_0.05_0.35']}` (`N={m['Band_N']}`) | `{m['Cal_Slope']}` | `{m['dp_gap']:.4f}` | `{m['worst_fpr_gap']:.4f}` | {d_str} | {holm_str} |"
             )
 
         b64 = t_data["b6_vs_b4_paired"]
