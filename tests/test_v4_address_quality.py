@@ -59,6 +59,33 @@ class TestV4AddressQuality(unittest.TestCase):
         self.assertEqual(res["cart_edit_count"], 1)
         self.assertAlmostEqual(res["checkout_dwell_seconds"], 50.0)
 
+    def test_checkout_events_endpoint(self):
+        import tempfile
+        tmp_db = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        tmp_db.close()
+        os.environ["DATABASE_URL"] = f"sqlite:////{tmp_db.name}"
+        try:
+            from fastapi.testclient import TestClient
+            import backend.main as m
+            m.init_db()
+            with TestClient(m.app) as client:
+                r1 = client.post("/v1/checkout-events", json={
+                    "order_id": "ce_001", "tenant_id": "t1", "event_type": "payment_failed",
+                    "event_at_sec": 100.0, "payment_method": "upi"
+                })
+                self.assertEqual(r1.status_code, 200)
+                r2 = client.post("/v1/checkout-events", json={
+                    "order_id": "ce_001", "tenant_id": "t1", "event_type": "cod_selected",
+                    "event_at_sec": 120.0, "payment_method": "cod"
+                })
+                self.assertEqual(r2.status_code, 200)
+                feats = r2.json()["derived_features"]
+                self.assertEqual(feats["prepaid_failed_then_cod"], 1)
+                self.assertAlmostEqual(feats["checkout_dwell_seconds"], 20.0)
+        finally:
+            if os.path.exists(tmp_db.name):
+                os.remove(tmp_db.name)
+
 
 if __name__ == "__main__":
     unittest.main()

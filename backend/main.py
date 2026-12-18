@@ -753,6 +753,7 @@ from backend.cache_and_queue import TTLCache, AsyncScoreWriter, fallback_heurist
 from backend.mlops import ModelRegistry, DriftMonitor
 from backend.decision_engine import CostPolicy, MerchantPolicyStore, ReviewQueueManager, replay_policy
 from backend.compliance import FairnessAuditor, CrossSellerPrivacySignal, PurposeLogger, AppealManager
+from ml.v4_domain_adapt import extract_checkout_intent_features
 
 POLICY_STORE = MerchantPolicyStore()
 REVIEW_QUEUE = ReviewQueueManager()
@@ -760,6 +761,7 @@ FAIRNESS_AUDITOR = FairnessAuditor()
 CROSS_SELLER_SIGNAL = CrossSellerPrivacySignal()
 PURPOSE_LOGGER = PurposeLogger()
 APPEAL_MANAGER = AppealManager()
+CHECKOUT_EVENTS_BUFFER: dict = {}
 
 MODEL_REGISTRY = ModelRegistry()
 DRIFT_MONITOR = DriftMonitor()
@@ -966,6 +968,35 @@ class AppealResolveRequest(BaseModel):
 
 class CrossSellerQueryRequest(BaseModel):
     raw_buyer_id: str
+
+
+class CheckoutEventRequest(BaseModel):
+    order_id: str
+    tenant_id: str
+    event_type: str  # payment_attempt, payment_failed, cod_selected, cart_edit
+    event_at_sec: Optional[float] = None
+    payment_method: str = ""
+
+
+@app.post("/v1/checkout-events")
+def ingest_checkout_event(req: CheckoutEventRequest):
+    """Ingest checkout-intent event (TRD §8.2; no raw card data) and return derived C-01..C-04."""
+    allowed = {"payment_attempt", "payment_failed", "cod_selected", "cart_edit"}
+    if req.event_type not in allowed:
+        raise HTTPException(400, f"event_type must be one of {sorted(allowed)}")
+    key = (req.order_id, req.tenant_id)
+    ev_list = CHECKOUT_EVENTS_BUFFER.setdefault(key, [])
+    ev_list.append({
+        "event_type": req.event_type,
+        "event_at_sec": req.event_at_sec,
+        "payment_method": req.payment_method,
+    })
+    return {
+        "status": "recorded",
+        "order_id": req.order_id,
+        "event_count": len(ev_list),
+        "derived_features": extract_checkout_intent_features(ev_list),
+    }
 
 
 class ShopifyBackfillRequest(BaseModel):
