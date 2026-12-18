@@ -426,6 +426,7 @@ class ScoreResponse(BaseModel):
     fired_rules:         List[str]
     model_rto_prob:      float
     model_version:       str = "rto_model_v2"
+    holdout_exempt:      bool = False
 
 class OutcomeRequest(BaseModel):
     order_id:       str
@@ -1226,7 +1227,12 @@ def score_order(req: ScoreRequest):
     else:
         risk_level = "HIGH"
 
-    # 6. Run rule engine + merchant cost-based policy
+    # 6. Run rule engine + merchant cost-based policy (with 3% selection-bias holdout)
+    import hashlib
+    holdout_rate = float(os.environ.get("TRUVAK_HOLDOUT_RATE", "0.03"))
+    h_frac = int(hashlib.sha256(req.order_id.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+    holdout_exempt = (holdout_rate > 0.0) and (h_frac < holdout_rate)
+
     order_dict   = {"order_value": req.order_value, "is_cod": req.is_cod}
     rule_result  = engine.evaluate(score, order_dict)
     merchant_policy = POLICY_STORE.get(req.merchant_id)
@@ -1236,6 +1242,8 @@ def score_order(req: ScoreRequest):
         if rule_result["recommended_action"] != "approve"
         else cost_decision["recommended_action"]
     )
+    if holdout_exempt:
+        final_action = "approve"
     rule_result["recommended_action"] = final_action
 
     # 7. Build explanation factors & top-3 SHAP reason codes
@@ -1309,6 +1317,7 @@ def score_order(req: ScoreRequest):
         fired_rules        = rule_result["fired_rules"],
         model_rto_prob     = round(rto_prob, 4),
         model_version      = active_model_version,
+        holdout_exempt     = holdout_exempt,
     )
     ORDER_SCORE_CACHE.set(order_cache_key, resp)
     return resp

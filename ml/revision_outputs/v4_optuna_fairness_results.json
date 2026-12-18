@@ -1,0 +1,180 @@
+{
+  "non_completion": {
+    "best_params": {
+      "depth": 6,
+      "learning_rate": 0.028899784679347167,
+      "l2_leaf_reg": 3.0546229876353896
+    },
+    "inner_val_pr_auc": 0.0243,
+    "tuned_A4": {
+      "PR_AUC": 0.0242,
+      "PR_AUC_ci": [
+        0.0122,
+        0.0638
+      ],
+      "P10": 0.02,
+      "AUC": 0.7199,
+      "ECE": 0.0034,
+      "p_val_vs_nogeo": 0.068
+    },
+    "A6_no_geo": {
+      "PR_AUC": 0.0185,
+      "P10": 0.0133,
+      "AUC": 0.7105,
+      "ECE": 0.0032
+    },
+    "fairness_A4": {
+      "threshold": 0.0026,
+      "tiers": {
+        "tier_1": {
+          "N": 8514,
+          "base_rate": 0.0066,
+          "flag_rate": 0.1136,
+          "TPR": 0.3929,
+          "FPR": 0.1117,
+          "ECE": 0.0044
+        },
+        "tier_2": {
+          "N": 2488,
+          "base_rate": 0.0044,
+          "flag_rate": 0.078,
+          "TPR": 0.1818,
+          "FPR": 0.0775,
+          "ECE": 0.0018
+        },
+        "tier_3": {
+          "N": 1019,
+          "base_rate": 0.001,
+          "flag_rate": 0.0412,
+          "TPR": 0.0,
+          "FPR": 0.0413,
+          "ECE": 0.0014
+        }
+      },
+      "dp_gap": 0.0724,
+      "true_base_rate_gap": 0.0056,
+      "worst_fpr_gap": 0.0704
+    },
+    "fairness_A6_no_geo": {
+      "threshold": 0.0026,
+      "tiers": {
+        "tier_1": {
+          "N": 8514,
+          "base_rate": 0.0066,
+          "flag_rate": 0.1082,
+          "TPR": 0.2679,
+          "FPR": 0.1071,
+          "ECE": 0.0042
+        },
+        "tier_2": {
+          "N": 2488,
+          "base_rate": 0.0044,
+          "flag_rate": 0.0932,
+          "TPR": 0.0909,
+          "FPR": 0.0933,
+          "ECE": 0.002
+        },
+        "tier_3": {
+          "N": 1019,
+          "base_rate": 0.001,
+          "flag_rate": 0.0491,
+          "TPR": 0.0,
+          "FPR": 0.0491,
+          "ECE": 0.0015
+        }
+      },
+      "dp_gap": 0.0591,
+      "true_base_rate_gap": 0.0056,
+      "worst_fpr_gap": 0.058
+    }
+  },
+  "composite_adverse": {
+    "best_params": {
+      "depth": 6,
+      "learning_rate": 0.020578944510084508,
+      "l2_leaf_reg": 18.276027831785726
+    },
+    "inner_val_pr_auc": 0.3633,
+    "tuned_A4": {
+      "PR_AUC": 0.1631,
+      "PR_AUC_ci": [
+        0.1532,
+        0.1734
+      ],
+      "P10": 0.1764,
+      "AUC": 0.5028,
+      "ECE": 0.0509,
+      "p_val_vs_nogeo": 0.014
+    },
+    "A6_no_geo": {
+      "PR_AUC": 0.1559,
+      "P10": 0.1539,
+      "AUC": 0.495,
+      "ECE": 0.0256
+    },
+    "fairness_A4": {
+      "threshold": 0.2523,
+      "tiers": {
+        "tier_1": {
+          "N": 8514,
+          "base_rate": 0.1685,
+          "flag_rate": 0.1192,
+          "TPR": 0.122,
+          "FPR": 0.1187,
+          "ECE": 0.0505
+        },
+        "tier_2": {
+          "N": 2488,
+          "base_rate": 0.1202,
+          "flag_rate": 0.201,
+          "TPR": 0.2642,
+          "FPR": 0.1923,
+          "ECE": 0.0625
+        },
+        "tier_3": {
+          "N": 1019,
+          "base_rate": 0.1364,
+          "flag_rate": 0.3719,
+          "TPR": 0.4388,
+          "FPR": 0.3614,
+          "ECE": 0.0823
+        }
+      },
+      "dp_gap": 0.2527,
+      "true_base_rate_gap": 0.0483,
+      "worst_fpr_gap": 0.2427
+    },
+    "fairness_A6_no_geo": {
+      "threshold": 0.2181,
+      "tiers": {
+        "tier_1": {
+          "N": 8514,
+          "base_rate": 0.1685,
+          "flag_rate": 0.08,
+          "TPR": 0.069,
+          "FPR": 0.0822,
+          "ECE": 0.0244
+        },
+        "tier_2": {
+          "N": 2488,
+          "base_rate": 0.1202,
+          "flag_rate": 0.158,
+          "TPR": 0.1973,
+          "FPR": 0.1526,
+          "ECE": 0.0393
+        },
+        "tier_3": {
+          "N": 1019,
+          "base_rate": 0.1364,
+          "flag_rate": 0.2679,
+          "TPR": 0.295,
+          "FPR": 0.2636,
+          "ECE": 0.0498
+        }
+      },
+      "dp_gap": 0.1879,
+      "true_base_rate_gap": 0.0483,
+      "worst_fpr_gap": 0.1814
+    }
+  }
+}
